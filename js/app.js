@@ -9,6 +9,9 @@ import { startVoiceDetection,stopVoiceDetection ,voiceConfig,stopTfjsDetection,i
 import { initTongueMode,startTongueDetection} from './mode_tongue.js';
 import { sendGameStats, isRetryable, queuePendingStats, flushPendingStats, pingApi } from './api_client.js';
 import { openHistory } from './history_view.js';
+import { addPractice, readDays, isCheckedIn, getStreak, dateKey, CHECKIN_QUESTIONS } from './practice_log.js';
+import { renderHomeCard, syncFromServer } from './calendar_view.js';
+import { initReminder, syncReminder } from './reminder.js';
 import { startFaceTracking } from './face_tracker.js';
 import { resumeAudio, openMic, closeMic, playSuccessSound, updateThresholdLine } from './audio.js';
 
@@ -147,7 +150,7 @@ export async function initCamera() {
 function unlockGameUI(){
     document.getElementById("loading-overlay").style.display = "none";
     world.playIntro(); // 載入畫面拿掉後,鏡頭從山谷上空飛到人物面前
-    const btns = ["btn-tutorial", "btn-easy", "btn-medium", "btn-hard"];
+    const btns = ["btn-daily", "btn-tutorial", "btn-easy", "btn-medium", "btn-hard"];
     btns.forEach(id => {
         const btn = document.getElementById(id);
         if(btn) btn.disabled = false;
@@ -160,6 +163,10 @@ function unlockGameUI(){
             const name = playerName || localStorage.getItem('player_name') || 'Guest';
             openHistory(name);
         });
+    }
+    // 從每日提醒的通知點進來:直接告訴玩家下一步
+    if (new URLSearchParams(location.search).get('from') === 'reminder') {
+        document.getElementById("status-message").innerText = "今天的練習準備好了,請按「開始今日練習」!";
     }
 }
 
@@ -207,6 +214,8 @@ document.getElementById("btn-easy")?.addEventListener('click', () => startGame("
 document.getElementById("btn-medium")?.addEventListener('click', () => startGame("medium"));
 document.getElementById("btn-hard")?.addEventListener('click', () => startGame("hard"));
 document.getElementById("endBtn")?.addEventListener('click', endGame);
+document.getElementById("btn-daily")?.addEventListener('click', startDaily);
+document.getElementById("skipBtn")?.addEventListener('click', () => finishDailyStage(true));
 
 // 🎙️ 修復：語音判定開關按鈕 (點擊時同步隱藏/顯示音量條)
 document.getElementById("toggleMicBtn")?.addEventListener('click', (e) => {
@@ -257,9 +266,18 @@ async function startGame(mode) {
         || (currentTrainingMode === 'mouth' && DIFFICULTY_CONFIG[mode].requireAudio && !isMicOff);
     let micReady = false;
     if (needsMic) {
+        const run = dailyRun;
+        const stage = dailyRun?.index;
         isStartingGame = true;
         micReady = await openMic();
         isStartingGame = false;
+        if (run !== dailyRun || stage !== dailyRun?.index) return; // 等麥克風的期間按了結束或跳過
+        if (!micReady && dailyRun) {
+            // 今日練習:沒有麥克風就跳過發聲,前面做好的照樣保留
+            document.getElementById("status-message").innerText = "麥克風打不開,先跳過發聲訓練";
+            dailyRun.timer = setTimeout(() => finishDailyStage(true), 2500);
+            return;
+        }
         if (!micReady && currentTrainingMode === 'voice') {
             bgm.pause();
             const statusDisplay = document.getElementById("status-message");
@@ -297,6 +315,7 @@ async function startGame(mode) {
     if (currentTrainingMode === 'voice') {
             // 🗣️ 發聲模式：隱藏按鈕，顯示音量條，並【強制開啟麥克風】
             if (micBtn) { micBtn.style.display = "none"; }
+            if (meterContainer) { meterContainer.style.visibility = "visible"; } // 前一場若是嘴型初級,音量條會被藏起來
             setMicStatus(true); 
             startVoiceDetection();
     } 
@@ -340,17 +359,22 @@ export function getVolumeLevel(){
     return num;
 }
 
-function endGame() {
+// 停止目前這一場(不含音樂與畫面切換)
+function stopRound() {
     isGameRunning = false;
     isTutorialLocked = false; 
-    bgm.pause();
     window.speechSynthesis.cancel();
     stopAllEngines();
     closeMic(); // 回到首頁就關麥克風
     world?.setMode(null); // 收起 3D 的題目泡泡/巨石
+}
 
-    // 恢復 UI 顯示狀態
+function showHomeUI() {
     const els = {
+        "daily-card": "block",
+        "daily-progress": "none",
+        "free-title": "block",
+        "skipBtn": "none",
         "tutorial-controls": "flex",
         "start-controls": "flex",
         "history-controls": "flex",
@@ -366,20 +390,68 @@ function endGame() {
         let el = document.getElementById(id);
         if (el) el.style.display = els[id];
     }
-    
+}
+
+// 目前這一場做了幾題(成功 + 失敗)
+function countAttempts() {
+    let attempts = 0;
+    for (let key in gameStats) attempts += gameStats[key].success + gameStats[key].fail;
+    return attempts;
+}
+
+function uploadRound() {
+    uploadStatsWithToast({
+        playerName: currentPlayer(),
+        mode: currentTrainingMode,
+        difficulty: currentDifficulty,
+        stats: gameStats,
+    });
+}
+
+function currentPlayer() {
+    return playerName || localStorage.getItem('player_name') || 'Guest';
+}
+
+// 記錄打卡並更新首頁卡片;今天剛打卡成功時,順便通知後端今天不用再提醒
+function checkIn(practice) {
+    const justCheckedIn = addPractice(currentPlayer(), practice);
+    renderHomeCard();
+    if (justCheckedIn) syncReminder();
+    return justCheckedIn;
+}
+
+function endGame() {
+    const daily = dailyRun;
+    const wasRunning = isGameRunning;
+    if (daily) clearTimeout(daily.timer);
+    dailyRun = null;
+    bgm.pause();
+    stopRound();
+    showHomeUI();
+
+    if (daily) {
+        // 今日練習做到一半就結束:做過的題目照樣上傳、累計(兩項之間的空檔沒有進行中的題目)
+        const attempts = wasRunning ? countAttempts() : 0;
+        if (attempts > 0) uploadRound();
+        checkIn({ questions: attempts });
+        switchTrainingMode(daily.homeMode);
+        document.getElementById("status-message").innerText = "今日練習還沒做完,休息一下再回來吧!";
+        return;
+    }
+
     // 🌟 修復 4：動態生成符合當前模式的結算報表
     const statusDisplay = document.getElementById("status-message");
     if (statusDisplay) {
         if (currentDifficulty !== "tutorial") {
             // 一題都還沒完成就結束:不顯示結算、不上傳,避免 0/0 的紀錄拉低平均達成率
-            let attempts = 0;
-            for (let key in gameStats) attempts += gameStats[key].success + gameStats[key].fail;
+            const attempts = countAttempts();
             if (attempts === 0) {
                 statusDisplay.innerText = "這場還沒完成任何題目,不列入訓練紀錄。";
                 return;
             }
 
-            statusDisplay.innerText = "挑戰結束！查看結算：";
+            statusDisplay.innerText = checkIn({ questions: attempts })
+                ? "挑戰結束！今天打卡成功 ✅" : "挑戰結束！查看結算：";
             const statsPanel = document.getElementById("stats-panel");
             if (statsPanel) {
                 statsPanel.style.display = "block";
@@ -402,16 +474,117 @@ function endGame() {
             }
 
             // 🌟 把結算統計送到 API 寫進 SQL Server,並在右上角顯示提示
-            uploadStatsWithToast({
-                playerName: playerName || localStorage.getItem('player_name') || 'Guest',
-                mode: currentTrainingMode,
-                difficulty: currentDifficulty,
-                stats: gameStats,
-            });
+            uploadRound();
         } else {
             statusDisplay.innerText = "已離開教學模式，請選擇難度開始挑戰！";
         }
     }
+}
+
+// ==========================================
+// 今日練習:嘴型 → 舌頭 → 發聲,各做固定題數(初級),中間自動銜接
+// ==========================================
+const DAILY_STAGES = [
+    { mode: 'mouth',  label: '👄 嘴型', intro: '嘴型訓練,跟著一起說',     count: 10 },
+    { mode: 'tongue', label: '👅 舌頭', intro: '舌頭訓練,把舌頭伸出來',   count: 8 },
+    { mode: 'voice',  label: '🗣️ 發聲', intro: '發聲訓練,大聲喊把石頭打碎', count: 8 },
+];
+const STAGE_INTRO_MS = 4500; // 每一項開始前的說明時間(語音約 3~4 秒)
+let dailyRun = null; // 進行中的今日練習;null = 自由練習或在首頁
+
+function speak(text) {
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = "zh-TW";
+    window.speechSynthesis.speak(u);
+}
+
+// 題目平均分配再打亂:每個動作練到的次數差不多
+function makeDailyQuestions(count) {
+    const list = [];
+    while (list.length < count) {
+        const round = getSequence().sort(() => Math.random() - 0.5);
+        list.push(...round);
+    }
+    return list.slice(0, count);
+}
+
+function startDaily() {
+    if (isGameRunning || isStartingGame || dailyRun) return;
+    // 音樂與語音要在點擊當下啟動,否則手機會擋
+    resumeAudio();
+    bgm.play().catch(e => {});
+    pingApi(); // 先喚醒後端,結算上傳才不用等
+    dailyRun = { index: -1, questions: [], next: 0, answered: 0, results: [], timer: 0, homeMode: currentTrainingMode };
+    changeUIshow();
+    nextDailyStage();
+}
+
+function nextDailyStage() {
+    dailyRun.index++;
+    const stage = DAILY_STAGES[dailyRun.index];
+    if (!stage) return finishDaily();
+
+    switchTrainingMode(stage.mode);
+    dailyRun.questions = makeDailyQuestions(stage.count);
+    dailyRun.answered = 0;
+    renderDailyProgress();
+    ["toggleMicBtn", "audio-meter-container"].forEach(id => { document.getElementById(id).style.display = "none"; });
+    document.getElementById("hint-message").innerText = stage.intro;
+    document.getElementById("hint-message").style.color = "#ffffff";
+    const order = dailyRun.index === 0 ? '先做' : dailyRun.index === DAILY_STAGES.length - 1 ? '最後是' : '接下來是';
+    document.getElementById("status-message").innerText = `${order}${stage.label}訓練`;
+    speak(`${order}${stage.intro}`);
+    dailyRun.timer = setTimeout(() => startGame("easy"), STAGE_INTRO_MS);
+}
+
+// 一項做完(或按了跳過):存下這一項的成績,接著做下一項
+function finishDailyStage(skipped = false) {
+    if (!dailyRun) return;
+    clearTimeout(dailyRun.timer);
+    const attempts = isGameRunning ? countAttempts() : 0;
+    const success = attempts ? Object.values(gameStats).reduce((sum, s) => sum + s.success, 0) : 0;
+    dailyRun.results.push({ label: DAILY_STAGES[dailyRun.index].label, attempts, success, skipped });
+    if (attempts > 0) {
+        uploadRound();
+        checkIn({ questions: attempts });
+    }
+    stopRound();
+    nextDailyStage();
+}
+
+function finishDaily() {
+    const { results, homeMode } = dailyRun;
+    dailyRun = null;
+    bgm.pause();
+    showHomeUI();
+    switchTrainingMode(homeMode);
+
+    // 三項都沒跳過才算「完成今日練習」⭐;有跳過的,題數夠多仍然算打卡
+    if (results.every(r => !r.skipped)) checkIn({ dailyDone: true });
+    const days = readDays(currentPlayer());
+    const today = days[dateKey()];
+    const total = results.reduce((sum, r) => sum + r.attempts, 0);
+    let message;
+    if (isCheckedIn(today)) message = `🎉 今天打卡完成!連續 ${getStreak(days)} 天`;
+    else if (total > 0) message = `今天練了 ${today.n} 題,滿 ${CHECKIN_QUESTIONS} 題就能打卡喔!`;
+    else message = "這次沒有做到題目,準備好再試一次吧!";
+    document.getElementById("status-message").innerText = message;
+    speak(isCheckedIn(today) ? "今天的練習完成了,做得很好!" : "辛苦了,休息一下再試試看。");
+
+    const statsPanel = document.getElementById("stats-panel");
+    statsPanel.style.display = "block";
+    statsPanel.innerHTML = '<h3 style="text-align: center; margin-top: 0;">📊 今日練習成果</h3>' + results.map(r =>
+        `<div class="stat-row"><strong>${r.label}</strong><span>${r.attempts ? `成功 ${r.success} / ${r.attempts} 題` : '跳過'}</span></div>`).join('');
+}
+
+function renderDailyProgress() {
+    document.getElementById("daily-steps").innerHTML = DAILY_STAGES.map((s, i) => {
+        const cls = i < dailyRun.index ? 'done' : i === dailyRun.index ? 'current' : '';
+        return `<div class="step ${cls}">${s.label}</div>`;
+    }).join('');
+    const left = dailyRun.questions.length - dailyRun.answered;
+    document.getElementById("daily-left").textContent = left > 0 ? `還有 ${left} 題` : '這項完成了!';
 }
 
 // ==========================================
@@ -508,7 +681,11 @@ function getSequence() {
 
 function initQueue() {
     poseQueue = [];
-    if (currentDifficulty === "tutorial") {
+    if (dailyRun) {
+        // 今日練習:固定題數,先放前 6 題,之後每做完一題補一題
+        poseQueue = dailyRun.questions.slice(0, 6);
+        dailyRun.next = poseQueue.length;
+    } else if (currentDifficulty === "tutorial") {
         // 新手教學題目
         const seq = getTutorialSequence();
         for (let i = 0; i < 6; i++) poseQueue.push(seq[i]);
@@ -597,6 +774,8 @@ function startTurnTimer() {
         //已經超過教學門檻，不鎖定，可邊聽邊做或直接做
         isTutorialLocked = false;
         world.setLocked(false); // 確保不需要鎖定時,題目絕對不會卡著禁止符號
+        // 今日練習逐題念出指令,長輩不用看懂符號;發聲模式不念,以免麥克風把語音當成玩家的聲音
+        if (dailyRun && currentTrainingMode !== 'voice') window.speechSynthesis.speak(utterance);
     }
 }
 
@@ -610,6 +789,7 @@ export function triggerResult(isSuccess) {
     } else {
         gameStats[poseQueue[0]] && gameStats[poseQueue[0]].fail++; //類計失敗次數
     }
+    if (dailyRun) { dailyRun.answered++; renderDailyProgress(); }
     // 3D:成功 → 泡泡破掉 + 紙屑;失敗 → 泡泡變紅消散 / 石頭沉進地面。後面的題目同時往前推進
     world.resolve(isSuccess);
 
@@ -619,7 +799,10 @@ export function triggerResult(isSuccess) {
         poseQueue.shift(); // 移除已經判定過的目標
         
         // 👇 徹底分流：確保教學結束就是結束，一般模式就是無限隨機
-        if (currentDifficulty === "tutorial") { 
+        if (dailyRun) {
+            if (dailyRun.next < dailyRun.questions.length) poseQueue.push(dailyRun.questions[dailyRun.next++]);
+            if (poseQueue.length === 0) return finishDailyStage(); // 這一項的題目都做完了
+        } else if (currentDifficulty === "tutorial") { 
             tutorialIndex++;
             if (tutorialIndex >= 9) { //教學題目共9提超過9題就結束
                 endGame();
@@ -647,6 +830,10 @@ export function triggerResult(isSuccess) {
 
 function changeUIshow(){
 const els = {
+        "daily-card": "none",
+        "daily-progress": dailyRun ? "block" : "none",
+        "free-title": "none",
+        "skipBtn": dailyRun ? "block" : "none",
         "tutorial-controls": "none",
         "start-controls": "none",
         "history-controls": "none",
@@ -736,10 +923,23 @@ function showInitError(err) {
 
 // 進首頁前先拿到名字,再啟動 3D / MediaPipe / 模型載入
 (async () => {
+  initReminder();
+  // 打卡日曆、提醒設定視窗:點 ✕、點外面或按 Esc 關閉
+  document.querySelectorAll('.sheet-overlay').forEach(overlay => {
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay || e.target.closest('.sheet-close')) overlay.classList.remove('open');
+    });
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') document.querySelectorAll('.sheet-overlay.open').forEach(o => o.classList.remove('open'));
+  });
+
   // 玩家輸入名字的同時,先喚醒後端並補傳上次沒送出的結算
   flushPendingWithToast();
 
   await askPlayerName();
+  renderHomeCard(playerName);
+  syncFromServer(playerName).then(syncReminder); // 不等它,遊戲照常載入
   const loading = document.getElementById('loading-overlay');
   if (loading) loading.style.display = '';   // 還原 CSS 預設樣式
   try {

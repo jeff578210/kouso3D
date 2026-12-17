@@ -18,5 +18,7 @@
 
 低延遲流暢體驗 (Low-Latency Interaction): 針對影像與聲音的雙重資料流進行效能優化，確保在網頁端執行 AI 辨識時，仍能維持遊戲的高幀率 (FPS) 與即時回饋感。
 
+每日練習與提醒 (PWA): 可安裝到手機/平板主畫面;一鍵完成嘴型→舌頭→發聲,記錄打卡日曆與連續天數,並可設定每天固定時間推播提醒(iPhone/iPad 需先加入主畫面,iOS 16.4 以上)。
+
 🌲 3D 場景素材 (Credits)
 KayKit Forest Nature Pack by Kay Lousberg (www.kaylousberg.com),CC0 授權,授權檔在 assets3d/KayKit-Forest-License.txt。

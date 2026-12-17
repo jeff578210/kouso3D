@@ -13,6 +13,7 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const sql = require('mssql');
+const { createReminders } = require('./reminders');
 
 const app = express();
 app.use(express.json({ limit: '64kb' }));
@@ -176,6 +177,11 @@ app.get('/api/game-stats', rateLimit(60), async (req, res) => {
     res.status(500).json({ ok: false, error: '查詢失敗,請稍後再試' });
   }
 });
+
+// 每日練習提醒(推播)
+const reminders = createReminders();
+reminders.mount(app, rateLimit);
+reminders.start();
 
 // 統一錯誤處理:不把錯誤堆疊回給前端(CORS 拒絕的來源回 403)
 app.use((err, req, res, next) => {
