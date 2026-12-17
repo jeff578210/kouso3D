@@ -3,27 +3,27 @@
 //
 // 麥克風刻意「不」開回音消除 / 降噪 / 自動增益:這些通話處理會讓裝置切進通話模式,
 // 系統會把背景音樂與音效壓小、聽起來斷斷續續(所有瀏覽器都會)。遊戲只需要量音量,
-// 用不到通話品質;被麥克風收進來的背景音樂改由 noiseFloor 自動扣除。
+// 用不到通話品質;被麥克風收進來的背景音樂由 voice_meter.js 當成背景自動扣除。
+
+import { createVoiceMeter } from './voice_meter.js';
 
 let ctx = null;
-let dataArray = null;
 let analyser = null;
+let samples = null;
 
 let micStream = null;
 let micSource = null;
 let micGeneration = 0;   // 每次 closeMic +1,讓「開到一半就被關掉」的請求作廢
-let micOpenedAt = 0;
-let lastReadAt = 0;
-
-// 背景噪音估計值(含被收進來的背景音樂、音效、環境音)。過關門檻 = 難度門檻 + noiseFloor
-export let noiseFloor = 0;
+let meter = null;        // 每次開麥克風重新認識背景音量
+let lastReadAt = 0;      // 上次讀到哪裡(AudioContext 時間,秒)
 
 export function getAudioContext() {
     if (!ctx) {
         ctx = new (window.AudioContext || window.webkitAudioContext)();
         analyser = ctx.createAnalyser();
-        analyser.fftSize = 256; // 與原本相同,讓各難度的音量門檻維持同一個量尺
-        dataArray = new Uint8Array(analyser.frequencyBinCount);
+        // 只拿它暫存最近約 0.17 秒的聲波:畫面卡一下也不會漏掉中間的聲音
+        analyser.fftSize = 8192;
+        samples = new Float32Array(analyser.fftSize);
     }
     return ctx;
 }
@@ -58,9 +58,16 @@ export async function openMic() {
     }
     micStream = stream;
     micSource = getAudioContext().createMediaStreamSource(stream);
-    micSource.connect(analyser); // 只接分析器,不接喇叭,不會回授
-    micOpenedAt = lastReadAt = performance.now();
-    noiseFloor = 0;
+    // 只留人聲的範圍(濾掉冷氣、桌子震動的低頻和電流聲),再接分析器;不接喇叭,不會回授
+    const highpass = ctx.createBiquadFilter();
+    highpass.type = 'highpass';
+    highpass.frequency.value = 120;
+    const lowpass = ctx.createBiquadFilter();
+    lowpass.type = 'lowpass';
+    lowpass.frequency.value = 5000;
+    micSource.connect(highpass).connect(lowpass).connect(analyser);
+    meter = createVoiceMeter(ctx.sampleRate);
+    lastReadAt = ctx.currentTime;
     console.log('🎙️ 麥克風已開啟(音量模式)');
     return true;
 }
@@ -73,38 +80,59 @@ export function closeMic() {
         micStream = null;
         console.log('🎙️ 麥克風已關閉');
     }
-    noiseFloor = 0;
+    meter = null;
 }
 
-// 讀目前音量(0~255 頻譜平均,與原本的量法相同),同時更新背景噪音估計。
-// 同一幀被呼叫多次也沒關係:噪音追蹤是依實際經過時間計算的。
-export function readVolume() {
-    if (!micStream) return 0;
-    analyser.getByteFrequencyData(dataArray);
-    let sum = 0;
-    for (let i = 0; i < dataArray.length; i++) sum += dataArray[i];
-    const volume = sum / dataArray.length;
+// 背景音樂也會被麥克風收到。曲子結尾淡出、重頭播放的那幾秒特別安靜,
+// 不能拿來當背景,否則音樂一恢復,重音就會被當成玩家在喊
+let music = null;
+const MUSIC_FADE_SEC = 8;
+export function watchMusic(audioElement) {
+    music = audioElement;
+    // 音樂比麥克風晚開始(第一次播放要下載):重新認識背景
+    let started = false; // 曲子重播時也可能觸發 playing,那時不用重新認識
+    music.addEventListener('playing', () => {
+        if (!started && meter) meter = createVoiceMeter(ctx.sampleRate);
+        started = true;
+    });
+    music.addEventListener('pause', () => { started = false; });
+}
 
-    const now = performance.now();
-    const dt = now - lastReadAt;
+function isMusicFading() {
+    return !!music && !music.paused && (music.duration - music.currentTime < MUSIC_FADE_SEC || music.currentTime < 1);
+}
+
+// 剛剛的聲音確定是玩家在喊,不要算進背景
+export function markPlayerVoice() {
+    meter?.skipBackground();
+}
+
+// 讀上次之後的所有聲音,回傳每 10ms 的音量(比背景大幾分貝)。一個時間只能有一個模式在讀
+export function readVoiceLevels() {
+    if (!meter) return [];
+    const now = ctx.currentTime;
+    const count = Math.min(samples.length, Math.round((now - lastReadAt) * ctx.sampleRate));
     lastReadAt = now;
-    // 剛開麥克風的頭 1 秒是校正期:估計值直接等於目前音量(這段時間不會判定為出聲),
-    // 避免一開局就把背景音樂當成玩家的聲音
-    if (now - micOpenedAt < 1000) {
-        noiseFloor = volume;
-        return volume;
-    }
-    // 之後:比估計值小 → 很快往下貼近(安靜下來時門檻馬上恢復);
-    //       比估計值大 → 慢慢往上爬,持續的背景音樂會被吸收,玩家短暫的喊聲則不會
-    const tau = volume < noiseFloor ? 300 : 10000;
-    noiseFloor += (volume - noiseFloor) * Math.min(1, dt / tau);
-    return volume;
+    if (count <= 0) return [];
+    if (isMusicFading()) meter.skipBackground();
+    analyser.getFloatTimeDomainData(samples);
+    return meter.process(samples.subarray(samples.length - count));
 }
 
-// 音量條上的紅線:顯示實際的過關門檻(難度門檻 + 背景噪音)
-export function updateThresholdLine(baseThreshold) {
+// 音量條滿格 = 比背景大聲 30 分貝
+const METER_FULL_DB = 30;
+
+export function updateMeter(level, color) {
+    const fill = document.getElementById("meter-fill");
+    if (!fill) return;
+    fill.style.width = `${Math.min(level / METER_FULL_DB, 1) * 100}%`;
+    fill.style.backgroundColor = color;
+}
+
+// 音量條上的紅線:過關門檻
+export function updateThresholdLine(threshold) {
     const line = document.getElementById("meter-threshold");
-    if (line) line.style.left = `${Math.min(((baseThreshold + noiseFloor) / 80) * 100, 100)}%`;
+    if (line) line.style.left = `${Math.min(threshold / METER_FULL_DB, 1) * 100}%`;
 }
 
 // ── 3D 場景的效果音(泡泡破掉、敲石頭、石頭碎裂),一樣即時合成 ──

@@ -1,14 +1,22 @@
 // js/mode_voice.js
 import { currentVrm, currentTrainingMode, isGameRunning, isTutorialLocked, gameStats, poseQueue, triggerResult ,currentDifficulty ,renderBelt,getVolumeLevel, DIFFICULTY_CONFIG, world} from './app.js';
-import { isMicOpen, readVolume, noiseFloor, updateThresholdLine, playSuccessSound } from './audio.js';
+import { readVoiceLevels, markPlayerVoice, updateMeter, playSuccessSound } from './audio.js';
+import { createShoutDetector } from './voice_meter.js';
 import { onFaceFrame } from './face_tracker.js';
+import { debugShow } from './debug_panel.js';
 
 let isDetecting = false; //檢查遊戲有沒有再進行
 let isFrameHandlerRegistered = false; //只向共用臉部偵測註冊一次,避免每局疊加一條迴圈
 let hitCooldown = false; //防止連擊
-let isWaitingForNextSound = false; //防止連擊
-let loudMs = 0; //聲音連續超過門檻多久(ms)
-const MIN_LOUD_MS = 60; //至少持續這麼久才算一次敲擊。只擋得住極短的雜訊:瀏覽器音量分析會讓大聲突波拖尾約 0.3 秒,較長的突波仍會通過
+const shout = createShoutDetector(); //從音量找出「喊了一聲」
+//鏡頭畫面比聲音慢約 0.1 秒,而且嘴巴常常一喊完就閉上:張嘴和聲音差在這個時間內都算同一聲
+const MATCH_WINDOW_MS = 300;
+let shoutAt = -Infinity; //最近一次還沒敲下去的喊聲
+let mouthOpenAt = -Infinity; //最近一次看到張嘴
+let jawOpen = 0;
+const JAW_OPEN = 0.1; //張嘴超過這個程度才算在喊
+let listenFrame = 0; //聲音判定迴圈的編號,停止時取消
+let meterLevel = 0; //音量條顯示的高度:馬上升、慢慢降,眼睛才看得到剛剛喊多大聲
 let lastTime = performance.now();
 const MAX_DT = 250; //兩張畫面的最大間隔(ms):切換分頁回來時避免計時器一次跳好幾秒
 let recognition = null;  //語音偵測物件
@@ -123,8 +131,13 @@ export function stopTfjsDetection() {
 export function startVoiceDetection() {
     if (isDetecting) return;
     isDetecting = true;
+    shout.reset();
+    shoutAt = mouthOpenAt = -Infinity;
+    meterLevel = 0;
+    lastListen = performance.now();
+    listenFrame = requestAnimationFrame(listenLoop);
 
-    // 判定由共用的臉部偵測迴圈每張新畫面呼叫一次;停止時只關 isDetecting,不會殘留迴圈
+    // 張嘴與石頭倒數由共用的臉部偵測迴圈每張新畫面呼叫一次;停止時只關 isDetecting,不會殘留迴圈
     if (!isFrameHandlerRegistered) {
         isFrameHandlerRegistered = true;
         onFaceFrame(handleFaceFrame);
@@ -133,7 +146,45 @@ export function startVoiceDetection() {
 
 export function stopVoiceDetection() {
     isDetecting = false;
+    cancelAnimationFrame(listenFrame);
     if (recognition) { try { recognition.stop(); } catch(e){} }
+}
+
+// 聲音每次螢幕更新就判定一次,不等鏡頭畫面(鏡頭每秒只有 10~30 張,等它會慢半拍)
+let lastListen = 0;
+function listenLoop(now) {
+    listenFrame = requestAnimationFrame(listenLoop);
+    const dt = Math.min(now - lastListen, MAX_DT);
+    lastListen = now;
+    if (currentTrainingMode !== 'voice') return;
+
+    const threshold = getVolumeLevel();
+    const levels = readVoiceLevels();
+    const mouthOpen = now - mouthOpenAt <= MATCH_WINDOW_MS;
+    for (const level of levels) {
+        if (!shout.update(level, threshold)) continue;
+        if (mouthOpen) markPlayerVoice();
+        if (!hitCooldown) shoutAt = now;
+    }
+
+    const loudest = Math.max(0, ...levels);
+    meterLevel = Math.max(loudest, meterLevel - 60 * dt / 1000);
+    updateMeter(meterLevel, "#e74c3c"); // 發聲模式專屬的紅色音量條
+
+    debugShow('發聲', {
+        音量: `${meterLevel.toFixed(0)} / 門檻 ${threshold}`,
+        張嘴: `${jawOpen.toFixed(2)} / 門檻 ${JAW_OPEN}`,
+    });
+
+    // 教學模式的語音還沒念完(🚫):手機喇叭念的指令也會被麥克風收到,這段時間不算
+    if (isTutorialLocked) { shoutAt = -Infinity; return; }
+
+    // 張嘴 + 出聲才算(閉著嘴時的拍手、碰撞聲不會觸發)
+    if (mouthOpen && now - shoutAt <= MATCH_WINDOW_MS) {
+        shoutAt = -Infinity;
+        shout.consume(); // 這一聲算過了,要等下一聲
+        triggerStoneHit();
+    }
 }
 
 function handleFaceFrame(results, now) {
@@ -141,43 +192,9 @@ function handleFaceFrame(results, now) {
     lastTime = now;
     if (!isDetecting || currentTrainingMode !== 'voice') return;
 
-    let currentVolume = 0;
-    let volumeLevel = getVolumeLevel();
-    if (isMicOpen()) {
-        currentVolume = readVolume();
-
-        // 🌟 核心修復 3：改抓正確的 ID `meter-fill`
-        const meterFill = document.getElementById("meter-fill");
-        if (meterFill) {
-            meterFill.style.width = Math.min((currentVolume / 80) * 100, 100) + "%";
-            meterFill.style.backgroundColor = "#e74c3c"; // 發聲模式專屬的紅色音量條
-        }
-        updateThresholdLine(volumeLevel);
-    }
-
-    let jawOpen = 0, mouthPucker = 0, mouthStretch = 0, mouthSmile = 0, mouthFunnel = 0;
-
-    if (results.faceBlendshapes && results.faceBlendshapes.length > 0) {
-        const shapes = results.faceBlendshapes[0].categories;
-        jawOpen = shapes.find(s => s.categoryName === "jawOpen")?.score || 0;
-    }
-    // 門檻都以背景噪音為基準(被收進來的背景音樂、音效不算玩家的聲音)
-    if (currentVolume > volumeLevel + noiseFloor) {
-        loudMs += dt;
-        // 張嘴 + 聲音持續一小段時間才算(閉著嘴時的拍手、碰撞聲本來就不會觸發)
-        if (!isWaitingForNextSound && jawOpen > 0.1 && !hitCooldown && loudMs >= MIN_LOUD_MS) {
-            triggerStoneHit();
-            isWaitingForNextSound = true; // 聲音上鎖
-        }
-    }
-    else {
-        loudMs = 0;
-        if (currentVolume < noiseFloor + volumeLevel * 0.4) { // 聲音降回背景音量附近才解鎖,吵雜環境也不會卡住
-            if (isWaitingForNextSound && !hitCooldown) {
-                isWaitingForNextSound = false;
-            }
-        }
-    }
+    const shapes = results.faceBlendshapes?.[0]?.categories;
+    jawOpen = shapes?.find(s => s.categoryName === "jawOpen")?.score || 0;
+    if (jawOpen > JAW_OPEN) mouthOpenAt = now;
 
     updateStoneTimer(dt);
 }

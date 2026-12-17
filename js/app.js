@@ -13,7 +13,7 @@ import { addPractice, readDays, isCheckedIn, getStreak, dateKey, CHECKIN_QUESTIO
 import { renderHomeCard, syncFromServer } from './calendar_view.js';
 import { initReminder, syncReminder } from './reminder.js';
 import { startFaceTracking } from './face_tracker.js';
-import { resumeAudio, openMic, closeMic, playSuccessSound, updateThresholdLine } from './audio.js';
+import { resumeAudio, openMic, closeMic, playSuccessSound, updateThresholdLine, watchMusic } from './audio.js';
 
 // ==========================================
 // 全域變數匯出
@@ -30,12 +30,12 @@ export let globalStream;//攝影機影像來源(麥克風改由 audio.js 在需�
 export let faceLandmarker;//MediaPipe元件
 export let world = null; //左邊的 3D 世界(world3d.js),題目泡泡/巨石與過關特效都由它顯示
 
-//各等級辨識參數
+//各等級辨識參數(volThreshold:聲音要比背景大聲幾分貝)
 export const DIFFICULTY_CONFIG = {
-    tutorial: { requireAudio: true, volThreshold: 15, holdDuration: 1500, accumulateProgress: true, isTutorial: true, jaw_A: 0.25, pucker_U: 0.4, funnel_O: 0.25, stretch_I: 0.3, stretch_E: 0.15 },
+    tutorial: { requireAudio: true, volThreshold: 8, holdDuration: 1500, accumulateProgress: true, isTutorial: true, jaw_A: 0.25, pucker_U: 0.4, funnel_O: 0.25, stretch_I: 0.3, stretch_E: 0.15 },
     easy: { requireAudio: false, volThreshold: 0, holdDuration: 2000, accumulateProgress: true, isTutorial: false, jaw_A: 0.25, pucker_U: 0.4, funnel_O: 0.25, stretch_I: 0.3, stretch_E: 0.15 },
-    medium: { requireAudio: true, volThreshold: 15, holdDuration: 2000, accumulateProgress: false, isTutorial: false, jaw_A: 0.35, pucker_U: 0.55, funnel_O: 0.35, stretch_I: 0.4, stretch_E: 0.25 },
-    hard: { requireAudio: true, volThreshold: 25, holdDuration: 2000, accumulateProgress: false, isTutorial: false, jaw_A: 0.45, pucker_U: 0.7, funnel_O: 0.4, stretch_I: 0.5, stretch_E: 0.35 }
+    medium: { requireAudio: true, volThreshold: 8, holdDuration: 2000, accumulateProgress: false, isTutorial: false, jaw_A: 0.35, pucker_U: 0.55, funnel_O: 0.35, stretch_I: 0.4, stretch_E: 0.25 },
+    hard: { requireAudio: true, volThreshold: 12, holdDuration: 2000, accumulateProgress: false, isTutorial: false, jaw_A: 0.45, pucker_U: 0.7, funnel_O: 0.4, stretch_I: 0.5, stretch_E: 0.35 }
 };
 
 export let gameStats = {};
@@ -48,8 +48,17 @@ const IS_MOBILE = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini
 const bgm = new Audio('./bgm.mp3');
 bgm.loop = true;
 bgm.preload = 'auto';
-// 被麥克風收進去的音樂已由 audio.js 的背景噪音追蹤扣除,不必再把手機音量壓得很低
-bgm.volume = IS_MOBILE ? 0.6 : 0.8;
+watchMusic(bgm);
+
+// 開始播放音樂(必須在玩家點擊的當下呼叫)。
+// 發聲訓練時音樂小聲一點,人聲才明顯;其他模式不影響(iPhone / iPad 不允許網頁調音量,會維持原音量)
+function playMusic() {
+    const normal = IS_MOBILE ? 0.6 : 0.8;
+    bgm.volume = currentTrainingMode === 'voice' ? normal * 0.4 : normal;
+    // 跳過開頭半秒的無聲;快播完就重頭播,開場才聽得到完整的音樂、麥克風也才量得準背景
+    if (bgm.currentTime < 0.5 || bgm.duration - bgm.currentTime < 10) bgm.currentTime = 0.5;
+    bgm.play().catch(e => {});
+}
 
 // ==========================================
 // 1. 初始化系統與 3D 渲染
@@ -257,7 +266,7 @@ async function startGame(mode) {
     if (isGameRunning || isStartingGame) return;
     // 確保音訊環境啟動、音樂開播(必須在點擊當下、任何 await 之前,否則手機會擋自動播放)
     resumeAudio();
-    bgm.play().catch(e => {});
+    playMusic();
 
     // 只有需要聽聲音的遊戲才開麥克風:發聲模式一定要;嘴型模式看難度與「語音判定」開關;舌頭模式不開
     const micBtn = document.getElementById("toggleMicBtn");
@@ -338,7 +347,7 @@ async function startGame(mode) {
         if (!isEasyMode) setMicStatus(micReady);
     }
 
-    // 音量條紅線 = 實際過關門檻(遊戲中會隨背景噪音即時更新)
+    // 音量條紅線 = 過關門檻
     updateThresholdLine(currentTrainingMode === 'voice' ? getVolumeLevel() : DIFFICULTY_CONFIG[mode].volThreshold);
 
     initQueue();  //載入題目
@@ -346,14 +355,15 @@ async function startGame(mode) {
     startTurnTimer();
 }
 
+// 發聲模式的過關門檻:要比背景大聲幾分貝(每多 10 大約聽起來大聲一倍)
 export function getVolumeLevel(){
     let num ;
     if(currentDifficulty === "hard"){
-        num = 40;
+        num = 14;
     }else if(currentDifficulty === "medium"){
-        num = 30;
+        num = 11;
     }else{
-        num = 20;
+        num = 8;
     }
 
     return num;
@@ -513,7 +523,7 @@ function startDaily() {
     if (isGameRunning || isStartingGame || dailyRun) return;
     // 音樂與語音要在點擊當下啟動,否則手機會擋
     resumeAudio();
-    bgm.play().catch(e => {});
+    playMusic();
     pingApi(); // 先喚醒後端,結算上傳才不用等
     dailyRun = { index: -1, questions: [], next: 0, answered: 0, results: [], timer: 0, homeMode: currentTrainingMode };
     changeUIshow();
