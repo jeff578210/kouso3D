@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { currentVrm, currentTrainingMode, isGameRunning, currentDifficulty, DIFFICULTY_CONFIG, poseQueue, isTutorialLocked, triggerResult, world } from './app.js';
 import { onFaceFrame } from './face_tracker.js';
-import { isMicOpen, readVolume, noiseFloor, updateThresholdLine } from './audio.js';
+import { readVoiceLevels, markPlayerVoice, updateMeter } from './audio.js';
 import { smoothToward, createMatchFilter } from './judge_utils.js';
 import { debugShow } from './debug_panel.js';
 
@@ -24,7 +24,7 @@ const SHAPE_TAU = 60;
 const MAX_DT = 250;
 
 // 麥克風音量偵測
-let smoothedVolume = 0;
+let voiceLevel = 0; // 玩家的聲音比背景大聲幾分貝
 export let isMicEnabled = false; // 麥克風本身由 audio.js 按需開關;這裡只記錄「語音判定」開關
 
 export function startMouthDetection() {
@@ -51,7 +51,7 @@ export function setMicStatus(status) {
         }
     }
     if (!status) {
-        smoothedVolume = 0;
+        voiceLevel = 0;
         const meterFill = document.getElementById("meter-fill");
         if (meterFill) meterFill.style.width = "0%";
     }
@@ -89,18 +89,11 @@ function handleFaceFrame(results, now) {
     lastTime = now;
 
     // 1. 全域音量計算與 UI
-    if (isMicEnabled && isMicOpen()) {
-        const volume = readVolume();
-        // 依實際間隔換算平滑係數,讓反應速度跟原本 60fps 時一樣,不受鏡頭幀率影響
-        const k = 1 - Math.pow(0.8, dt / 16.7);
-        smoothedVolume = smoothedVolume * (1 - k) + volume * k;
-
-        const meterFill = document.getElementById("meter-fill");
-        if (meterFill && currentDifficulty !== "easy" && currentTrainingMode === 'mouth') {
-            meterFill.style.width = Math.min((smoothedVolume / 80) * 100, 100) + "%";
-            meterFill.style.backgroundColor = "#3498db";
-            updateThresholdLine(DIFFICULTY_CONFIG[currentDifficulty].volThreshold);
-        }
+    // (發聲模式由 mode_voice.js 自己讀麥克風,這裡不能搶著讀)
+    if (isMicEnabled && currentTrainingMode === 'mouth') {
+        // 馬上升、慢慢降:長音中間的小起伏不會讓判定一下有一下沒有
+        voiceLevel = Math.max(0, voiceLevel - 60 * dt / 1000, ...readVoiceLevels());
+        if (currentDifficulty !== "easy") updateMeter(voiceLevel, "#3498db");
     }
 
     // =========================================
@@ -169,10 +162,11 @@ function handleFaceFrame(results, now) {
     const best = Object.keys(ratios).reduce((a, b) => (ratios[a] >= ratios[b] ? a : b));
     const detected = ratios[best] >= 1 ? best : "";
 
-    // 驗證 2：聲音(只要麥克風收到夠大的聲音就給過;扣掉背景噪音,被收進來的背景音樂不算玩家的聲音)
+    // 驗證 2：聲音(只要比背景大聲夠多就給過;被收進來的背景音樂屬於背景,不算玩家的聲音)
     const checkVoice = isMicEnabled && currentDifficulty !== "easy";
-    const voiceThreshold = conf.volThreshold * (wasMatched ? 0.8 : 1) + noiseFloor;
-    const isVoiceMatched = !checkVoice || smoothedVolume > voiceThreshold;
+    const voiceThreshold = conf.volThreshold * (wasMatched ? 0.8 : 1);
+    const isVoiceMatched = !checkVoice || voiceLevel > voiceThreshold;
+    if (checkVoice && isFaceMatched && isVoiceMatched) markPlayerVoice(); // 連續幾題都拉長音,門檻也不會跟著變高
 
     // 短暫閃掉(0.25 秒內)不算中斷:不累積、不扣時間,也不歸零
     const state = isTutorialLocked ? 'miss' : matchFilter.update(isFaceMatched && isVoiceMatched, now);
@@ -184,7 +178,7 @@ function handleFaceFrame(results, now) {
         '嘟嘴 (ㄨ)': `${shape.pucker.toFixed(2)} / 門檻 ${conf.pucker_U}`,
         '嘴角拉開 (ㄧ)': `${shape.wide.toFixed(2)} / 門檻 ${conf.stretch_I}`,
         '目標達成度': `${Math.round((ratios[targetPose] || 0) * 100)}%`,
-        聲音: checkVoice ? `${smoothedVolume.toFixed(0)} / 門檻 ${voiceThreshold.toFixed(0)}` : '不判定',
+        聲音: checkVoice ? `${voiceLevel.toFixed(0)} / 門檻 ${voiceThreshold.toFixed(0)}` : '不判定',
         判定: { match: '✅ 做對', grace: '⏸ 短暫閃掉', miss: '❌ 沒做對' }[state],
         維持: `${Math.round(holdTime)} / ${conf.holdDuration} ms`,
     });
