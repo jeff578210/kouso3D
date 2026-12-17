@@ -14,6 +14,7 @@ tm_model/weights.bin
 # API server 環境變數與依賴
 api/node_modules/
 api/.env
+api/data/
 
 # 未使用的 VRM 練習/失敗檔(只留 VRMWithTongue.vrm 上線)
 練習版本01.vrm

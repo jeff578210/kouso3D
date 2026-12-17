@@ -80,6 +80,22 @@ Response:
 
 取得最近的紀錄(可選用,給排行榜/個人頁面)。
 
+### 每日提醒(推播)
+
+| 路徑 | 用途 |
+|------|------|
+| `GET /api/push/key` | 取得推播公鑰 |
+| `POST /api/push/subscription` | 開啟提醒、改時間、回報今天已練習 |
+| `POST /api/push/unsubscribe` | 關閉提醒 |
+| `POST /api/push/test` | 立刻送一則測試通知給這台裝置 |
+| `GET /api/push/tick` | 送出現在該送的提醒;給排程喚醒後端用,重複呼叫沒有副作用 |
+
+- **不需要額外設定**:推播金鑰在第一次使用時自動產生。也可以用環境變數 `VAPID_PUBLIC_KEY`、`VAPID_PRIVATE_KEY`、`VAPID_SUBJECT` 指定。
+- **資料位置**:App Service 的 `home/data/push-reminders.json`,重新部署不會消失。刻意不放 SQL,否則每分鐘檢查會讓資料庫無法自動暫停。此檔含金鑰,不要外流。
+- **只適用單一執行個體**:若日後擴充成多台,要改放資料庫。
+- **喚醒**:App Service 閒置會睡著,由 `.github/workflows/reminder-wakeup.yml` 在白天每 15 分鐘叫醒。若方案支援並開啟「Always On」,就可以停用這個排程。
+- 測試:`npm test`
+
 ---
 
 ## 部署選項(由簡到繁)

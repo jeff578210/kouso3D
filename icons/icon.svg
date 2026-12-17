@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffd84d"/><stop offset="1" stop-color="#ff9f43"/></linearGradient>
+    <clipPath id="mouth"><path d="M152 268 Q256 296 360 268 Q356 392 256 392 Q156 392 152 268Z"/></clipPath>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <circle cx="256" cy="256" r="178" fill="#fff6e0"/>
+  <circle cx="188" cy="204" r="19" fill="#4a3427"/><circle cx="324" cy="204" r="19" fill="#4a3427"/>
+  <ellipse cx="140" cy="256" rx="24" ry="15" fill="#ffb3a0"/><ellipse cx="372" cy="256" rx="24" ry="15" fill="#ffb3a0"/>
+  <g clip-path="url(#mouth)">
+    <rect x="140" y="250" width="232" height="150" fill="#a5322b"/>
+    <path d="M140 250H372V296Q256 322 140 296Z" fill="#fff"/>
+    <ellipse cx="256" cy="384" rx="66" ry="46" fill="#ff8a8a"/>
+  </g>
+  <path d="M152 268 Q256 296 360 268 Q356 392 256 392 Q156 392 152 268Z" fill="none" stroke="#4a3427" stroke-width="10" stroke-linejoin="round"/>
+</svg>

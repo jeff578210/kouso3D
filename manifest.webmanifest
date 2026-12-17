@@ -1,0 +1,17 @@
+{
+  "id": "./",
+  "name": "3D 健口操",
+  "short_name": "健口操",
+  "description": "用鏡頭做健口操:嘴型、舌頭、發聲訓練,每天約 3 分鐘。",
+  "lang": "zh-TW",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffd84d",
+  "theme_color": "#ffb74d",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

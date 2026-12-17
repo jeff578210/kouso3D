@@ -27,10 +27,10 @@ function loadChartJs() {
   return chartJsPromise;
 }
 
-async function fetchHistory(playerName) {
+export async function fetchHistory(playerName, limit = 50) {
   const base = (window.GAME_API_BASE || '').replace(/\/$/, '');
   if (!base) throw new Error('window.GAME_API_BASE 未設定');
-  const url = `${base}/api/game-stats?player=${encodeURIComponent(playerName)}&limit=50`;
+  const url = `${base}/api/game-stats?player=${encodeURIComponent(playerName)}&limit=${limit}`;
   const res = await fetch(url);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const body = await res.json();

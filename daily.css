@@ -1,0 +1,109 @@
+/* 今日練習卡片、打卡月曆、提醒設定 */
+
+.daily-card {
+    width: 100%; max-width: 560px; box-sizing: border-box;
+    margin-bottom: 18px; padding: 16px 18px;
+    background: #fff; border-radius: 18px;
+    box-shadow: 0 6px 18px rgba(0,0,0,0.1);
+    color: #2c3e50; text-align: center;
+}
+.daily-card h2 { margin: 0; font-size: 24px; }
+.daily-card p { margin: 4px 0 12px; font-size: 17px; color: #55636f; }
+#btn-daily {
+    width: 100%; padding: 18px; font-size: 26px; border-radius: 16px;
+    font-family: inherit; background-color: #1e8449;
+}
+#btn-daily:hover:not(:disabled) { background-color: #186a3b; }
+#btn-daily:disabled { background-color: #95a5a6; }
+
+.week-strip { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-top: 14px; }
+.week-day { font-size: 15px; color: #55636f; }
+.week-day b {
+    display: flex; align-items: center; justify-content: center;
+    width: 34px; height: 34px; margin: 4px auto 0; box-sizing: border-box;
+    border-radius: 50%; background: #ecf0f1; font-size: 17px;
+}
+.week-day.partial b { background: #fdebd0; }
+.week-day.done b { background: #27ae60; color: #fff; }
+.week-day.today b { outline: 3px solid #f39c12; outline-offset: 1px; }
+.week-day.today span { color: #a04000; font-weight: bold; }
+.daily-card .streak { margin: 10px 0 12px; font-size: 18px; font-weight: bold; color: #2c3e50; }
+.daily-links { display: flex; gap: 10px; }
+.daily-links button, .soft-btn {
+    flex: 1; padding: 12px 8px; font-size: 17px; font-family: inherit;
+    background: #eaf2f8; color: #1f4e79; border-radius: 12px; box-shadow: none;
+}
+.daily-links button:hover, .soft-btn:hover { background: #d4e6f1; }
+.free-title { margin: 0 0 10px; font-size: 18px; font-weight: bold; color: #2c3e50; }
+
+/* 今日練習進行中:第幾項、還剩幾題 */
+#daily-progress { display: none; width: 100%; max-width: 560px; margin-bottom: 10px; text-align: center; }
+#daily-progress .steps { display: flex; gap: 8px; }
+#daily-progress .step {
+    flex: 1; padding: 8px 4px; border-radius: 10px; font-size: 17px; font-weight: bold;
+    background: rgba(255,255,255,0.75); color: #55636f;
+}
+#daily-progress .step.current { background: #f39c12; color: #2c2c2c; }
+#daily-progress .step.done { background: #1e8449; color: #fff; }
+#daily-left { margin-top: 8px; min-height: 24px; font-size: 18px; font-weight: bold; color: #2c3e50; }
+
+/* 彈出視窗 */
+.sheet-overlay {
+    position: fixed; inset: 0; z-index: 9998; display: none;
+    align-items: flex-start; justify-content: center; overflow-y: auto;
+    padding: 24px 12px; background: rgba(0,0,0,0.6);
+}
+.sheet-overlay.open { display: flex; }
+.sheet {
+    width: min(480px, 100%); box-sizing: border-box; margin: auto; padding: 20px;
+    background: #fff; border-radius: 18px; color: #2c3e50; font-size: 18px; line-height: 1.5;
+}
+.sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+.sheet-head h2 { margin: 0; font-size: 24px; }
+.sheet-close {
+    width: 44px; height: 44px; padding: 0; font-size: 18px; border-radius: 50%;
+    background: #ecf0f1; color: #2c3e50; box-shadow: none;
+}
+.sheet-close:hover { background: #d5dbdb; }
+.sheet [hidden] { display: none !important; }
+
+.cal-stats { display: flex; gap: 10px; margin-bottom: 14px; text-align: center; }
+.cal-stats div { flex: 1; padding: 10px; background: #eafaf1; border-radius: 12px; font-size: 16px; }
+.cal-stats b { display: block; font-size: 32px; line-height: 1.2; color: #1e8449; }
+.cal-nav { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-size: 20px; font-weight: bold; }
+.cal-nav button { width: 48px; height: 44px; padding: 0; background: #eaf2f8; color: #1f4e79; box-shadow: none; border-radius: 12px; }
+.cal-nav button:disabled { opacity: 0.35; }
+#cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; }
+.cal-head { font-size: 15px; color: #55636f; }
+.cal-day {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    aspect-ratio: 1; border-radius: 10px; background: #f4f6f7; font-size: 16px; line-height: 1.1;
+}
+.cal-day b { font-size: 14px; min-height: 16px; }
+.cal-day.partial { background: #fdebd0; }
+.cal-day.done { background: #1e8449; color: #fff; }
+.cal-day.today { outline: 3px solid #f39c12; outline-offset: -1px; }
+.cal-day.future { background: none; color: #85929e; }
+#cal-rule { margin: 12px 0 0; font-size: 15px; color: #55636f; text-align: center; }
+
+#reminder-blocked { margin: 0; padding: 14px; background: #fef5e7; border-radius: 12px; }
+.reminder-time-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-weight: bold; }
+#reminder-time { padding: 10px 12px; font-size: 26px; font-family: inherit; border: 2px solid #aeb6bf; border-radius: 12px; }
+.reminder-always { display: flex; gap: 12px; align-items: flex-start; margin: 16px 0; font-size: 17px; }
+.reminder-always input { flex: none; width: 24px; height: 24px; margin: 2px 0 0; }
+#reminder-save { width: 100%; padding: 16px; font-size: 21px; font-family: inherit; border-radius: 14px; background: #1e8449; }
+#reminder-save:hover:not(:disabled) { background: #186a3b; }
+.reminder-more { display: flex; gap: 10px; margin-top: 10px; }
+.sheet-status { min-height: 27px; margin: 12px 0 0; font-size: 17px; }
+.sheet-status.success { color: #1e8449; }
+.sheet-status.error { color: #c0392b; }
+#install-section { margin-top: 16px; padding-top: 16px; border-top: 1px solid #e5e8e8; }
+#install-section h3 { margin: 0 0 8px; font-size: 19px; }
+#install-section ol { margin: 0; padding-left: 24px; }
+#btn-install { width: 100%; }
+
+@media (max-width: 599px) {
+    .daily-card { padding: 14px 12px; }
+    #btn-daily { font-size: 22px; padding: 16px; }
+    .daily-links button { font-size: 16px; }
+}

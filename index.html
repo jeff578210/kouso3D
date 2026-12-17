@@ -5,6 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>3D 健口操</title>
     <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="daily.css">
+    <!-- 可安裝到手機 / 平板主畫面(PWA) -->
+    <link rel="manifest" href="manifest.webmanifest">
+    <meta name="theme-color" content="#ffb74d">
+    <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="icons/icon-180.png">
+    <meta name="apple-mobile-web-app-title" content="健口操">
     <!-- TF.js 4.x:給 U-Net 舌頭模型使用。defer:不擋住畫面顯示,仍會在 js/app.js 之前執行 -->
     <script defer src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4/dist/tf.min.js"></script>
     <!-- Chart.js 改由 js/history_view.js 在第一次打開訓練紀錄時才載入 -->
@@ -62,6 +69,25 @@
         <div class="right-panel">
             <h1 class="game-title" id="game-title">健口操節奏挑戰</h1>
 
+            <!-- 每日練習:一鍵做完嘴型 → 舌頭 → 發聲(js/app.js),打卡與提醒見 js/calendar_view.js、js/reminder.js -->
+            <section class="daily-card" id="daily-card">
+                <h2>☀️ 今日練習</h2>
+                <p>嘴型 → 舌頭 → 發聲,大約 3 分鐘</p>
+                <button id="btn-daily" disabled>▶ 開始今日練習</button>
+                <div class="week-strip" id="week-strip"></div>
+                <p class="streak" id="streak-text"></p>
+                <div class="daily-links">
+                    <button id="btn-calendar">🗓️ 打卡日曆</button>
+                    <button id="btn-reminder">⏰ 設定每日提醒</button>
+                </div>
+            </section>
+
+            <div id="daily-progress">
+                <div class="steps" id="daily-steps"></div>
+                <div id="daily-left"></div>
+            </div>
+
+            <p class="free-title" id="free-title">自由練習:選一種訓練和難度</p>
             <div class="mode-selector" id="mode-selector">
                 <button class="mode-btn active" id="mode-mouth">👄 嘴型訓練</button>
                 <button class="mode-btn" id="mode-voice">🗣️ 發聲訓練</button>
@@ -103,6 +129,7 @@
             
             <div class="controls" id="game-controls" style="display: none;">
                 <button id="toggleMicBtn" class="mic-btn">🎙️ 語音判定：開啟</button>
+                <button id="skipBtn" class="mic-btn" style="display: none;">⏭️ 跳過這項</button>
                 <button id="endBtn">結束遊戲</button>
             </div>
 
@@ -178,6 +205,62 @@
                         <tbody id="history-tbody"></tbody>
                     </table>
                 </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 打卡月曆 -->
+    <div class="sheet-overlay" id="calendar-overlay">
+        <div class="sheet" role="dialog" aria-labelledby="cal-title">
+            <div class="sheet-head">
+                <h2 id="cal-title">🗓️ 打卡日曆</h2>
+                <button class="sheet-close" aria-label="關閉">✕</button>
+            </div>
+            <div class="cal-stats">
+                <div>連續天數<b id="cal-streak">0</b></div>
+                <div>這個月打卡<b id="cal-count">0</b></div>
+            </div>
+            <div class="cal-nav">
+                <button id="cal-prev" aria-label="上個月">◀</button>
+                <span id="cal-month"></span>
+                <button id="cal-next" aria-label="下個月">▶</button>
+            </div>
+            <div id="cal-grid"></div>
+            <p id="cal-rule"></p>
+        </div>
+    </div>
+
+    <!-- 每日提醒與安裝 -->
+    <div class="sheet-overlay" id="reminder-overlay">
+        <div class="sheet" role="dialog" aria-labelledby="reminder-title">
+            <div class="sheet-head">
+                <h2 id="reminder-title">⏰ 每日提醒</h2>
+                <button class="sheet-close" aria-label="關閉">✕</button>
+            </div>
+            <p id="reminder-blocked" hidden></p>
+            <div id="reminder-form">
+                <label class="reminder-time-row">每天幾點提醒?
+                    <input id="reminder-time" type="time" min="06:00" max="21:00" required>
+                </label>
+                <label class="reminder-always">
+                    <input id="reminder-always" type="checkbox">
+                    <span>這台裝置多人共用:就算今天有人練過,也照樣提醒</span>
+                </label>
+                <button id="reminder-save">開啟每日提醒</button>
+                <div class="reminder-more">
+                    <button id="reminder-test" class="soft-btn" hidden>🔔 傳送測試通知</button>
+                    <button id="reminder-off" class="soft-btn" hidden>關閉提醒</button>
+                </div>
+            </div>
+            <p id="reminder-status" class="sheet-status" role="status"></p>
+            <div id="install-section" hidden>
+                <h3>📲 加到主畫面</h3>
+                <button id="btn-install" class="soft-btn">安裝到這台裝置</button>
+                <ol id="install-ios">
+                    <li>點 Safari 的「分享」按鈕(方框加向上箭頭)</li>
+                    <li>選「加入主畫面」,再按「加入」</li>
+                    <li>從主畫面的「健口操」圖示打開,回到這裡設定提醒</li>
+                </ol>
             </div>
         </div>
     </div>
